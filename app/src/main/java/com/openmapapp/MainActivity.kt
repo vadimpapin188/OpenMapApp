@@ -159,6 +159,55 @@ class MainActivity : Activity(), LocationListener {
                         color: #333;
                         margin-top: 8px;
                     }
+                    
+/* Адаптация для планшетов и альбомного режима */
+@media (orientation: landscape), (min-width: 700px) {
+
+    #panel {
+        top: 10px;
+        right: 10px;
+        left: auto;
+        width: 280px;
+        max-width: calc(100vw - 20px);
+        padding: 10px;
+        border-radius: 13px;
+    }
+
+    #panel input {
+        padding: 9px;
+        font-size: 13px;
+        margin-bottom: 5px;
+    }
+
+    #panel button {
+        padding: 9px;
+        font-size: 13px;
+    }
+
+    #results {
+        max-height: 100px;
+        overflow-y: auto;
+    }
+
+    #speed {
+        top: 230px;
+        bottom: auto;
+        right: 10px;
+        left: auto;
+        padding: 9px 14px;
+        border-radius: 12px;
+    }
+
+    #speedValue {
+        font-size: 23px;
+    }
+
+    #locate {
+        right: 15px;
+        bottom: 15px;
+    }
+}
+
                 </style>
             </head>
 
