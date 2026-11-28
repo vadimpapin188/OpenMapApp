@@ -12,21 +12,20 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.JavascriptInterface
 import android.widget.Toast
-import androidx.core.app.ActivityCompat
-import org.json.JSONObject
 
 class MainActivity : Activity(), LocationListener {
 
     private lateinit var webView: WebView
     private lateinit var locationManager: LocationManager
 
-    private var mapReady = false
     private var lastLocation: Location? = null
+    private var mapReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
+        locationManager =
+            getSystemService(LOCATION_SERVICE) as LocationManager
 
         webView = WebView(this)
         webView.settings.javaScriptEnabled = true
@@ -41,9 +40,12 @@ class MainActivity : Activity(), LocationListener {
             <!DOCTYPE html>
             <html>
             <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <meta name="viewport"
+                    content="width=device-width, initial-scale=1.0">
+
                 <link rel="stylesheet"
                     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
                 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
                 <style>
@@ -99,7 +101,8 @@ class MainActivity : Activity(), LocationListener {
                     <span>км/ч</span>
                 </div>
 
-                <button id="locate" onclick="Android.centerLocation()">
+                <button id="locate"
+                    onclick="Android.centerLocation()">
                     ◎
                 </button>
 
@@ -159,7 +162,9 @@ class MainActivity : Activity(), LocationListener {
 
                     function centerOnUser() {
                         if (currentLat !== null) {
-                            map.setView([currentLat, currentLon], 17);
+                            map.setView(
+                                [currentLat, currentLon], 17
+                            );
                         }
                     }
 
@@ -185,13 +190,16 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun requestLocation() {
-        if (ActivityCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(
-                this,
+        val fineGranted = checkSelfPermission(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val coarseGranted = checkSelfPermission(
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!fineGranted && !coarseGranted) {
+            requestPermissions(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION
@@ -202,8 +210,14 @@ class MainActivity : Activity(), LocationListener {
         }
 
         try {
+            val provider = if (fineGranted) {
+                LocationManager.GPS_PROVIDER
+            } else {
+                LocationManager.NETWORK_PROVIDER
+            }
+
             locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
+                provider,
                 1000L,
                 1f,
                 this
@@ -211,7 +225,7 @@ class MainActivity : Activity(), LocationListener {
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Не удалось запустить GPS",
+                "Не удалось запустить определение местоположения",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -230,7 +244,9 @@ class MainActivity : Activity(), LocationListener {
 
         if (requestCode == 100 &&
             grantResults.isNotEmpty() &&
-            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            grantResults.any {
+                it == PackageManager.PERMISSION_GRANTED
+            }
         ) {
             requestLocation()
         }
@@ -250,12 +266,10 @@ class MainActivity : Activity(), LocationListener {
         val accuracy = location.accuracy.toDouble()
 
         runOnUiThread {
-            if (webView != null) {
-                webView.evaluateJavascript(
-                    "updateLocation($lat, $lon, $accuracy, $speed)",
-                    null
-                )
-            }
+            webView.evaluateJavascript(
+                "updateLocation($lat, $lon, $accuracy, $speed)",
+                null
+            )
         }
     }
 
@@ -263,6 +277,7 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onProviderDisabled(provider: String) {}
 
+    @Suppress("DEPRECATION")
     override fun onStatusChanged(
         provider: String?,
         status: Int,
