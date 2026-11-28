@@ -30,7 +30,13 @@ class MainActivity : Activity(), LocationListener {
         webView = WebView(this)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
-        webView.webViewClient = WebViewClient()
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                mapReady = true
+                lastLocation?.let { sendLocation(it) }
+            }
+        }
 
         webView.addJavascriptInterface(this, "Android")
 
@@ -49,27 +55,89 @@ class MainActivity : Activity(), LocationListener {
                 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
                 <style>
+                    * {
+                        box-sizing: border-box;
+                    }
+
                     html, body, #map {
                         width: 100%;
                         height: 100%;
                         margin: 0;
                         padding: 0;
+                        font-family: Arial;
+                    }
+
+                    #panel {
+                        position: absolute;
+                        z-index: 1000;
+                        top: 10px;
+                        left: 10px;
+                        right: 10px;
+                        background: white;
+                        padding: 12px;
+                        border-radius: 15px;
+                        box-shadow: 0 2px 12px #0004;
+                    }
+
+                    input {
+                        width: 100%;
+                        padding: 12px;
+                        margin-bottom: 7px;
+                        border: 1px solid #ddd;
+                        border-radius: 9px;
+                        font-size: 15px;
+                    }
+
+                    button {
+                        border: none;
+                        border-radius: 9px;
+                        padding: 11px;
+                        font-size: 14px;
+                        cursor: pointer;
+                    }
+
+                    .primary {
+                        width: 100%;
+                        background: #1685ff;
+                        color: white;
+                        font-weight: bold;
+                    }
+
+                    .secondary {
+                        width: 100%;
+                        background: #edf3fa;
+                        color: #222;
+                        margin-bottom: 7px;
+                    }
+
+                    #results {
+                        max-height: 160px;
+                        overflow-y: auto;
+                    }
+
+                    .result {
+                        display: block;
+                        width: 100%;
+                        text-align: left;
+                        background: white;
+                        border-top: 1px solid #eee;
+                        border-radius: 0;
+                        padding: 10px 4px;
                     }
 
                     #speed {
                         position: absolute;
                         z-index: 1000;
-                        bottom: 25px;
-                        left: 15px;
+                        bottom: 20px;
+                        left: 12px;
                         background: white;
-                        padding: 12px 18px;
-                        border-radius: 14px;
-                        font-family: Arial;
+                        padding: 10px 16px;
+                        border-radius: 13px;
                         box-shadow: 0 2px 10px #0004;
                     }
 
                     #speedValue {
-                        font-size: 28px;
+                        font-size: 25px;
                         font-weight: bold;
                     }
 
@@ -77,14 +145,19 @@ class MainActivity : Activity(), LocationListener {
                         position: absolute;
                         z-index: 1000;
                         right: 15px;
-                        bottom: 25px;
-                        width: 50px;
-                        height: 50px;
-                        border: none;
+                        bottom: 20px;
+                        width: 48px;
+                        height: 48px;
                         border-radius: 50%;
                         background: white;
-                        font-size: 24px;
+                        font-size: 23px;
                         box-shadow: 0 2px 10px #0004;
+                    }
+
+                    #routeInfo {
+                        font-size: 13px;
+                        color: #333;
+                        margin-top: 8px;
                     }
                 </style>
             </head>
@@ -92,6 +165,28 @@ class MainActivity : Activity(), LocationListener {
             <body>
 
                 <div id="map"></div>
+
+                <div id="panel">
+                    <input
+                        id="from"
+                        placeholder="Откуда? (пусто = моё местоположение)">
+
+                    <input
+                        id="to"
+                        placeholder="Куда? Введите адрес или место">
+
+                    <button class="secondary" onclick="searchPlaces()">
+                        🔎 Найти место
+                    </button>
+
+                    <div id="results"></div>
+
+                    <button class="primary" onclick="buildRoute()">
+                        Построить маршрут
+                    </button>
+
+                    <div id="routeInfo"></div>
+                </div>
 
                 <div id="speed">
                     <div style="font-size:12px;color:#666">
@@ -101,8 +196,7 @@ class MainActivity : Activity(), LocationListener {
                     <span>км/ч</span>
                 </div>
 
-                <button id="locate"
-                    onclick="Android.centerLocation()">
+                <button id="locate" onclick="centerOnUser()">
                     ◎
                 </button>
 
@@ -121,6 +215,9 @@ class MainActivity : Activity(), LocationListener {
 
                     let userMarker = null;
                     let accuracyCircle = null;
+                    let destinationMarker = null;
+                    let routeLayer = null;
+
                     let currentLat = null;
                     let currentLon = null;
 
@@ -157,7 +254,7 @@ class MainActivity : Activity(), LocationListener {
                         }).addTo(map);
 
                         document.getElementById('speedValue').textContent =
-                            speed.toFixed(0);
+                            (speed < 3 ? 0 : speed).toFixed(0);
                     }
 
                     function centerOnUser() {
@@ -168,6 +265,198 @@ class MainActivity : Activity(), LocationListener {
                         }
                     }
 
+                    async function geocode(query) {
+                        const url =
+                            'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='
+                            + encodeURIComponent(query);
+
+                        const response = await fetch(url);
+
+                        if (!response.ok) {
+                            throw new Error('Ошибка поиска');
+                        }
+
+                        return await response.json();
+                    }
+
+                    async function searchPlaces() {
+                        const query =
+                            document.getElementById('to').value.trim();
+
+                        if (!query) {
+                            alert('Введите название места или адрес');
+                            return;
+                        }
+
+                        const resultsBox =
+                            document.getElementById('results');
+
+                        resultsBox.textContent = 'Ищем места...';
+
+                        try {
+                            const results = await geocode(query);
+
+                            resultsBox.replaceChildren();
+
+                            if (results.length === 0) {
+                                resultsBox.textContent = 'Ничего не найдено';
+                                return;
+                            }
+
+                            results.forEach(place => {
+                                const button =
+                                    document.createElement('button');
+
+                                button.className = 'result';
+                                button.textContent = place.display_name;
+
+                                button.onclick = () => {
+                                    selectPlace(place);
+                                };
+
+                                resultsBox.appendChild(button);
+                            });
+                        } catch (error) {
+                            resultsBox.textContent =
+                                'Ошибка поиска. Проверьте интернет.';
+                        }
+                    }
+
+                    function selectPlace(place) {
+                        const lat = Number(place.lat);
+                        const lon = Number(place.lon);
+
+                        document.getElementById('to').value =
+                            place.display_name;
+
+                        document.getElementById('results').replaceChildren();
+
+                        if (destinationMarker) {
+                            map.removeLayer(destinationMarker);
+                        }
+
+                        destinationMarker = L.marker([lat, lon])
+                            .addTo(map)
+                            .bindPopup(place.display_name)
+                            .openPopup();
+
+                        map.setView([lat, lon], 16);
+                    }
+
+                    async function buildRoute() {
+                        const fromText =
+                            document.getElementById('from').value.trim();
+
+                        const toText =
+                            document.getElementById('to').value.trim();
+
+                        const info =
+                            document.getElementById('routeInfo');
+
+                        if (!toText) {
+                            alert('Введите пункт назначения');
+                            return;
+                        }
+
+                        info.textContent = 'Строим маршрут...';
+
+                        try {
+                            let startLat;
+                            let startLon;
+
+                            if (fromText === '') {
+                                if (currentLat === null) {
+                                    info.textContent =
+                                        'Ожидаем определение местоположения';
+                                    return;
+                                }
+
+                                startLat = currentLat;
+                                startLon = currentLon;
+                            } else {
+                                const startResults =
+                                    await geocode(fromText);
+
+                                if (startResults.length === 0) {
+                                    info.textContent =
+                                        'Не удалось найти начальную точку';
+                                    return;
+                                }
+
+                                startLat = Number(startResults[0].lat);
+                                startLon = Number(startResults[0].lon);
+                            }
+
+                            const endResults = await geocode(toText);
+
+                            if (endResults.length === 0) {
+                                info.textContent =
+                                    'Место назначения не найдено';
+                                return;
+                            }
+
+                            const endLat = Number(endResults[0].lat);
+                            const endLon = Number(endResults[0].lon);
+
+                            const url =
+                                'https://router.project-osrm.org/route/v1/driving/'
+                                + startLon + ',' + startLat + ';'
+                                + endLon + ',' + endLat
+                                + '?overview=full&geometries=geojson';
+
+                            const response = await fetch(url);
+
+                            if (!response.ok) {
+                                throw new Error('Ошибка маршрутизации');
+                            }
+
+                            const data = await response.json();
+
+                            if (data.code !== 'Ok' ||
+                                !data.routes ||
+                                data.routes.length === 0) {
+                                info.textContent =
+                                    'Маршрут не найден';
+                                return;
+                            }
+
+                            const route = data.routes[0];
+
+                            if (routeLayer) {
+                                map.removeLayer(routeLayer);
+                            }
+
+                            routeLayer = L.geoJSON(
+                                route.geometry,
+                                {
+                                    style: {
+                                        color: '#1685ff',
+                                        weight: 6,
+                                        opacity: 0.85
+                                    }
+                                }
+                            ).addTo(map);
+
+                            map.fitBounds(routeLayer.getBounds(), {
+                                padding: [35, 35]
+                            });
+
+                            const km =
+                                (route.distance / 1000).toFixed(1);
+
+                            const minutes =
+                                Math.round(route.duration / 60);
+
+                            info.textContent =
+                                'Расстояние: ' + km + ' км · Время: около '
+                                + minutes + ' мин.';
+                        } catch (error) {
+                            info.textContent =
+                                'Не удалось построить маршрут. Проверьте интернет.';
+                        }
+                    }
+
+                    window.updateLocation = updateLocation;
                     window.centerOnUser = centerOnUser;
                 </script>
 
@@ -231,6 +520,23 @@ class MainActivity : Activity(), LocationListener {
         }
     }
 
+    private fun sendLocation(location: Location) {
+        if (!mapReady) return
+
+        val speed = if (location.hasSpeed()) {
+            location.speed * 3.6f
+        } else {
+            0f
+        }
+
+        webView.evaluateJavascript(
+            "updateLocation(${location.latitude}, " +
+            "${location.longitude}, " +
+            "${location.accuracy}, $speed)",
+            null
+        )
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -255,21 +561,8 @@ class MainActivity : Activity(), LocationListener {
     override fun onLocationChanged(location: Location) {
         lastLocation = location
 
-        val speed = if (location.hasSpeed()) {
-            location.speed * 3.6f
-        } else {
-            0f
-        }
-
-        val lat = location.latitude
-        val lon = location.longitude
-        val accuracy = location.accuracy.toDouble()
-
         runOnUiThread {
-            webView.evaluateJavascript(
-                "updateLocation($lat, $lon, $accuracy, $speed)",
-                null
-            )
+            sendLocation(location)
         }
     }
 
