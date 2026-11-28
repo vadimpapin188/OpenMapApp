@@ -159,55 +159,53 @@ class MainActivity : Activity(), LocationListener {
                         color: #333;
                         margin-top: 8px;
                     }
-                    
-/* Адаптация для планшетов и альбомного режима */
-@media (orientation: landscape), (min-width: 700px) {
 
-    #panel {
-        top: 10px;
-        right: 10px;
-        left: auto;
-        width: 280px;
-        max-width: calc(100vw - 20px);
-        padding: 10px;
-        border-radius: 13px;
-    }
+                    @media (orientation: landscape), (min-width: 700px) {
 
-    #panel input {
-        padding: 9px;
-        font-size: 13px;
-        margin-bottom: 5px;
-    }
+                        #panel {
+                            top: 10px;
+                            right: 10px;
+                            left: auto;
+                            width: 280px;
+                            max-width: calc(100vw - 20px);
+                            padding: 10px;
+                            border-radius: 13px;
+                        }
 
-    #panel button {
-        padding: 9px;
-        font-size: 13px;
-    }
+                        #panel input {
+                            padding: 9px;
+                            font-size: 13px;
+                            margin-bottom: 5px;
+                        }
 
-    #results {
-        max-height: 100px;
-        overflow-y: auto;
-    }
+                        #panel button {
+                            padding: 9px;
+                            font-size: 13px;
+                        }
 
-    #speed {
-        top: 230px;
-        bottom: auto;
-        right: 10px;
-        left: auto;
-        padding: 9px 14px;
-        border-radius: 12px;
-    }
+                        #results {
+                            max-height: 100px;
+                            overflow-y: auto;
+                        }
 
-    #speedValue {
-        font-size: 23px;
-    }
+                        #speed {
+                            top: 230px;
+                            bottom: auto;
+                            right: 10px;
+                            left: auto;
+                            padding: 9px 14px;
+                            border-radius: 12px;
+                        }
 
-    #locate {
-        right: 15px;
-        bottom: 15px;
-    }
-}
+                        #speedValue {
+                            font-size: 23px;
+                        }
 
+                        #locate {
+                            right: 15px;
+                            bottom: 15px;
+                        }
+                    }
                 </style>
             </head>
 
@@ -216,6 +214,7 @@ class MainActivity : Activity(), LocationListener {
                 <div id="map"></div>
 
                 <div id="panel">
+
                     <input
                         id="from"
                         placeholder="Откуда? (пусто = моё местоположение)">
@@ -235,6 +234,7 @@ class MainActivity : Activity(), LocationListener {
                     </button>
 
                     <div id="routeInfo"></div>
+
                 </div>
 
                 <div id="speed">
@@ -250,6 +250,7 @@ class MainActivity : Activity(), LocationListener {
                 </button>
 
                 <script>
+
                     const map = L.map('map').setView(
                         [52.2871, 76.9674], 13
                     );
@@ -270,9 +271,19 @@ class MainActivity : Activity(), LocationListener {
                     let currentLat = null;
                     let currentLon = null;
 
+                    let currentCity = null;
+                    let currentCountry = null;
+                    let cityLookupInProgress = false;
+                    let cityLookupAttempted = false;
+
                     function updateLocation(lat, lon, accuracy, speed) {
+
                         currentLat = lat;
                         currentLon = lon;
+
+                        if (!currentCity && !cityLookupAttempted) {
+                            detectCity(lat, lon);
+                        }
 
                         const position = [lat, lon];
 
@@ -286,6 +297,7 @@ class MainActivity : Activity(), LocationListener {
                             }).addTo(map);
 
                             map.setView(position, 16);
+
                         } else {
                             userMarker.setLatLng(position);
                         }
@@ -314,10 +326,71 @@ class MainActivity : Activity(), LocationListener {
                         }
                     }
 
+                    async function detectCity(lat, lon) {
+
+                        if (cityLookupInProgress || cityLookupAttempted) {
+                            return;
+                        }
+
+                        cityLookupInProgress = true;
+                        cityLookupAttempted = true;
+
+                        try {
+                            const url =
+                                'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='
+                                + lat + '&lon=' + lon
+                                + '&zoom=10&addressdetails=1';
+
+                            const response = await fetch(url);
+
+                            if (!response.ok) {
+                                throw new Error('Ошибка определения города');
+                            }
+
+                            const data = await response.json();
+                            const address = data.address || {};
+
+                            currentCity =
+                                address.city ||
+                                address.town ||
+                                address.village ||
+                                address.municipality ||
+                                address.county ||
+                                null;
+
+                            currentCountry = address.country || null;
+
+                            if (currentCity) {
+                                document.getElementById('routeInfo').textContent =
+                                    'Город поиска: ' + currentCity;
+                            } else {
+                                document.getElementById('routeInfo').textContent =
+                                    'Не удалось определить город';
+                            }
+
+                        } catch (error) {
+                            console.log('Ошибка определения города:', error);
+
+                            document.getElementById('routeInfo').textContent =
+                                'Не удалось определить город. Перезапустите приложение.';
+                        } finally {
+                            cityLookupInProgress = false;
+                        }
+                    }
+
                     async function geocode(query) {
+
+                        if (!currentCity) {
+                            throw new Error('Город ещё не определён');
+                        }
+
+                        const fullQuery =
+                            query + ', ' + currentCity +
+                            (currentCountry ? ', ' + currentCountry : '');
+
                         const url =
                             'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='
-                            + encodeURIComponent(query);
+                            + encodeURIComponent(fullQuery);
 
                         const response = await fetch(url);
 
@@ -329,6 +402,7 @@ class MainActivity : Activity(), LocationListener {
                     }
 
                     async function searchPlaces() {
+
                         const query =
                             document.getElementById('to').value.trim();
 
@@ -340,7 +414,14 @@ class MainActivity : Activity(), LocationListener {
                         const resultsBox =
                             document.getElementById('results');
 
-                        resultsBox.textContent = 'Ищем места...';
+                        if (!currentCity) {
+                            resultsBox.textContent =
+                                'Определяем город по GPS. Подождите немного...';
+                            return;
+                        }
+
+                        resultsBox.textContent = 'Ищем в городе ' +
+                            currentCity + '...';
 
                         try {
                             const results = await geocode(query);
@@ -348,11 +429,13 @@ class MainActivity : Activity(), LocationListener {
                             resultsBox.replaceChildren();
 
                             if (results.length === 0) {
-                                resultsBox.textContent = 'Ничего не найдено';
+                                resultsBox.textContent =
+                                    'В этом городе ничего не найдено';
                                 return;
                             }
 
                             results.forEach(place => {
+
                                 const button =
                                     document.createElement('button');
 
@@ -365,6 +448,7 @@ class MainActivity : Activity(), LocationListener {
 
                                 resultsBox.appendChild(button);
                             });
+
                         } catch (error) {
                             resultsBox.textContent =
                                 'Ошибка поиска. Проверьте интернет.';
@@ -372,6 +456,7 @@ class MainActivity : Activity(), LocationListener {
                     }
 
                     function selectPlace(place) {
+
                         const lat = Number(place.lat);
                         const lon = Number(place.lon);
 
@@ -393,6 +478,7 @@ class MainActivity : Activity(), LocationListener {
                     }
 
                     async function buildRoute() {
+
                         const fromText =
                             document.getElementById('from').value.trim();
 
@@ -407,13 +493,21 @@ class MainActivity : Activity(), LocationListener {
                             return;
                         }
 
+                        if (!currentCity) {
+                            info.textContent =
+                                'Сначала дождитесь определения города';
+                            return;
+                        }
+
                         info.textContent = 'Строим маршрут...';
 
                         try {
+
                             let startLat;
                             let startLon;
 
                             if (fromText === '') {
+
                                 if (currentLat === null) {
                                     info.textContent =
                                         'Ожидаем определение местоположения';
@@ -422,13 +516,15 @@ class MainActivity : Activity(), LocationListener {
 
                                 startLat = currentLat;
                                 startLon = currentLon;
+
                             } else {
+
                                 const startResults =
                                     await geocode(fromText);
 
                                 if (startResults.length === 0) {
                                     info.textContent =
-                                        'Не удалось найти начальную точку';
+                                        'Начальная точка не найдена в этом городе';
                                     return;
                                 }
 
@@ -440,7 +536,7 @@ class MainActivity : Activity(), LocationListener {
 
                             if (endResults.length === 0) {
                                 info.textContent =
-                                    'Место назначения не найдено';
+                                    'Место назначения не найдено в этом городе';
                                 return;
                             }
 
@@ -464,8 +560,8 @@ class MainActivity : Activity(), LocationListener {
                             if (data.code !== 'Ok' ||
                                 !data.routes ||
                                 data.routes.length === 0) {
-                                info.textContent =
-                                    'Маршрут не найден';
+
+                                info.textContent = 'Маршрут не найден';
                                 return;
                             }
 
@@ -497,9 +593,11 @@ class MainActivity : Activity(), LocationListener {
                                 Math.round(route.duration / 60);
 
                             info.textContent =
-                                'Расстояние: ' + km + ' км · Время: около '
-                                + minutes + ' мин.';
+                                'Маршрут: ' + km +
+                                ' км · Примерно ' + minutes + ' мин.';
+
                         } catch (error) {
+
                             info.textContent =
                                 'Не удалось построить маршрут. Проверьте интернет.';
                         }
@@ -507,6 +605,7 @@ class MainActivity : Activity(), LocationListener {
 
                     window.updateLocation = updateLocation;
                     window.centerOnUser = centerOnUser;
+
                 </script>
 
             </body>
@@ -528,6 +627,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun requestLocation() {
+
         val fineGranted = checkSelfPermission(
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -537,6 +637,7 @@ class MainActivity : Activity(), LocationListener {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!fineGranted && !coarseGranted) {
+
             requestPermissions(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -544,10 +645,12 @@ class MainActivity : Activity(), LocationListener {
                 ),
                 100
             )
+
             return
         }
 
         try {
+
             val provider = if (fineGranted) {
                 LocationManager.GPS_PROVIDER
             } else {
@@ -560,7 +663,9 @@ class MainActivity : Activity(), LocationListener {
                 1f,
                 this
             )
+
         } catch (e: Exception) {
+
             Toast.makeText(
                 this,
                 "Не удалось запустить определение местоположения",
@@ -570,6 +675,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun sendLocation(location: Location) {
+
         if (!mapReady) return
 
         val speed = if (location.hasSpeed()) {
@@ -608,6 +714,7 @@ class MainActivity : Activity(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+
         lastLocation = location
 
         runOnUiThread {
