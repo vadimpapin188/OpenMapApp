@@ -469,8 +469,6 @@ button {
 
 <button id="locate" onclick="centerOnUser()">◎</button>
 
-<button id="locate" onclick="centerOnUser()">◎</button>
-
 <script>
 
 const map = L.map('map').setView(
