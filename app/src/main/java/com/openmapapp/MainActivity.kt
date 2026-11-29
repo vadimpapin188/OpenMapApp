@@ -522,6 +522,10 @@ button {
         Загрузка карты...
     </div>
 
+    <div id="offlineInfo" style="font-size:11px;color:#666;margin-top:5px">
+        Офлайн-кэш: загрузка...
+    </div>
+
     <div id="routeInfo"></div>
 
 </div>
@@ -539,13 +543,109 @@ const map = L.map('map').setView(
     13
 );
 
-L.tileLayer(
-    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    {
-        maxZoom: 19,
-        attribution: '© OpenStreetMap contributors'
+// Кэшируем только те тайлы, которые пользователь реально просматривал.
+ // Это позволяет открыть уже загруженные участки без сети, не выполняя массовую
+ // предварительную загрузку стандартного сервера OpenStreetMap.
+const tileDbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open('OpenMapAppTiles', 1);
+    request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('tiles')) {
+            db.createObjectStore('tiles', { keyPath: 'key' });
+        }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+});
+
+function getCachedTile(key) {
+    return tileDbPromise.then(db => new Promise(resolve => {
+        const tx = db.transaction('tiles', 'readonly');
+        const req = tx.objectStore('tiles').get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+    })).catch(() => null);
+}
+
+function saveCachedTile(key, blob) {
+    return tileDbPromise.then(db => new Promise(resolve => {
+        const tx = db.transaction('tiles', 'readwrite');
+        tx.objectStore('tiles').put({ key, blob, savedAt: Date.now() });
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+    })).catch(() => false);
+}
+
+function updateOfflineStatus() {
+    tileDbPromise.then(db => {
+        const tx = db.transaction('tiles', 'readonly');
+        const req = tx.objectStore('tiles').count();
+        req.onsuccess = () => {
+            document.getElementById('offlineInfo').innerText =
+                'Офлайн-кэш: ' + req.result + ' тайлов';
+        };
+    }).catch(() => {
+        document.getElementById('offlineInfo').innerText =
+            'Офлайн-кэш недоступен';
+    });
+}
+
+const cachedTileLayer = L.GridLayer.extend({
+    createTile: function(coords, done) {
+        const tile = document.createElement('img');
+        tile.alt = '';
+        tile.setAttribute('role', 'presentation');
+        const key = coords.z + '/' + coords.x + '/' + coords.y;
+        let objectUrl = null;
+        let finished = false;
+
+        const finish = (error) => {
+            if (finished) return;
+            finished = true;
+            done(error, tile);
+        };
+
+        getCachedTile(key).then(cached => {
+            if (cached && cached.blob) {
+                objectUrl = URL.createObjectURL(cached.blob);
+                tile.onload = () => finish(null);
+                tile.onerror = () => finish(new Error('Не удалось показать тайл'));
+                tile.src = objectUrl;
+                return;
+            }
+
+            const url = 'https://' + ['a','b','c'][
+                Math.abs(coords.x + coords.y) % 3
+            ] + '.tile.openstreetmap.org/' + key + '.png';
+
+            fetch(url).then(response => {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.blob();
+            }).then(blob => {
+                saveCachedTile(key, blob);
+                objectUrl = URL.createObjectURL(blob);
+                tile.onload = () => finish(null);
+                tile.onerror = () => finish(new Error('Ошибка тайла'));
+                tile.src = objectUrl;
+                updateOfflineStatus();
+            }).catch(() => {
+                tile.style.background = '#e5e7eb';
+                finish(null);
+            });
+        });
+
+        tile.addEventListener('load', () => {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        }, { once: true });
+
+        return tile;
     }
-).addTo(map);
+});
+
+new cachedTileLayer({
+    maxZoom: 19,
+    attribution: '© OpenStreetMap contributors'
+}).addTo(map);
 
 let userMarker = null;
 let accuracyCircle = null;
@@ -575,6 +675,113 @@ document.addEventListener('keydown', showControls, true);
 document.addEventListener('wheel', showControls, { passive: true });
 document.addEventListener('touchmove', showControls, { passive: true });
 showControls();
+
+// Направления движения по данным OSM (тег oneway).
+// Для двухсторонней дороги рисуются две тонкие параллельные серые линии,
+// для односторонней — одна линия в разрешённом направлении.
+let roadDirectionLayer = L.layerGroup().addTo(map);
+let roadRequestTimer = null;
+let roadRequestController = null;
+
+function offsetRoad(coords, meters) {
+    return coords.map((point, index) => {
+        const prev = coords[Math.max(0, index - 1)];
+        const next = coords[Math.min(coords.length - 1, index + 1)];
+        const lat = point[1] * Math.PI / 180;
+        const dx = (next[0] - prev[0]) * Math.cos(lat);
+        const dy = next[1] - prev[1];
+        const length = Math.sqrt(dx * dx + dy * dy) || 1;
+        const offsetLat = (dx / length) * meters / 111320;
+        const offsetLon = (-dy / length) * meters / (111320 * Math.cos(lat));
+        return [point[0] + offsetLon, point[1] + offsetLat];
+    });
+}
+
+function drawRoadDirections(elements) {
+    roadDirectionLayer.clearLayers();
+    let drawn = 0;
+
+    elements.forEach(way => {
+        if (!way.geometry || way.geometry.length < 2 || drawn > 900) return;
+
+        let coords = way.geometry.map(p => [p.lon, p.lat]);
+        const oneway = String((way.tags || {}).oneway || '').toLowerCase();
+
+        const style = {
+            color: '#73777d',
+            weight: 1.25,
+            opacity: 0.78,
+            dashArray: '2 13',
+            lineCap: 'round',
+            interactive: false
+        };
+
+        if (oneway === 'yes' || oneway === '1' || oneway === 'true') {
+            roadDirectionLayer.addLayer(L.polyline(coords, style));
+        } else if (oneway === '-1') {
+            roadDirectionLayer.addLayer(L.polyline(coords.slice().reverse(), style));
+        } else {
+            roadDirectionLayer.addLayer(L.polyline(offsetRoad(coords, 2.2), style));
+            roadDirectionLayer.addLayer(
+                L.polyline(offsetRoad(coords.slice().reverse(), 2.2), style)
+            );
+        }
+        drawn++;
+    });
+}
+
+async function loadRoadDirections() {
+    const bounds = map.getBounds();
+    const south = bounds.getSouth();
+    const west = bounds.getWest();
+    const north = bounds.getNorth();
+    const east = bounds.getEast();
+
+    // Ограничиваем размер запроса, чтобы не перегружать Overpass.
+    if ((north - south) * (east - west) > 0.035 || map.getZoom() < 14) {
+        roadDirectionLayer.clearLayers();
+        return;
+    }
+
+    if (roadRequestController) roadRequestController.abort();
+    roadRequestController = new AbortController();
+
+    const query = '[out:json][timeout:15];way["highway"]('
+        + south + ',' + west + ',' + north + ',' + east
+        + ');out geom;';
+    try {
+        const response = await fetch('https://overpass-api.de/api/interpreter', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'data=' + encodeURIComponent(query),
+            signal: roadRequestController.signal
+        });
+        if (!response.ok) throw new Error('Overpass HTTP ' + response.status);
+        const data = await response.json();
+        drawRoadDirections(data.elements || []);
+    } catch (error) {
+        if (error.name !== 'AbortError') {
+            console.log('Не удалось загрузить направления дорог:', error);
+        }
+    }
+}
+
+map.on('moveend', () => {
+    clearTimeout(roadRequestTimer);
+    roadRequestTimer = setTimeout(loadRoadDirections, 650);
+});
+
+window.addEventListener('online', () => {
+    document.getElementById('status').innerText = 'Соединение восстановлено';
+    loadRoadDirections();
+});
+window.addEventListener('offline', () => {
+    document.getElementById('status').innerText =
+        'Нет сети — показываются сохранённые тайлы';
+});
+
+updateOfflineStatus();
+setTimeout(loadRoadDirections, 900);
 
 function updateLocation(lat, lon, speed, accuracy) {
 
