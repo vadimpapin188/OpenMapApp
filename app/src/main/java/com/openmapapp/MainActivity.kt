@@ -380,6 +380,14 @@ html, body {
     border-radius: 12px;
     background: white;
     box-shadow: 0 2px 10px #0003;
+    transition: transform 0.45s ease, opacity 0.45s ease;
+    will-change: transform;
+}
+
+.panel.hidden {
+    transform: translateX(calc(100% + 24px));
+    opacity: 0;
+    pointer-events: none;
 }
 
 .logo {
@@ -433,6 +441,14 @@ button {
     box-shadow: 0 2px 10px #0003;
     font-size: 22px;
     font-weight: bold;
+    transition: top 0.45s ease, right 0.45s ease, transform 0.45s ease, font-size 0.45s ease, padding 0.45s ease;
+}
+
+#speed.compact {
+    top: 12px !important;
+    right: 12px;
+    padding: 6px 9px;
+    font-size: 15px;
 }
 
 #speed small {
@@ -539,6 +555,26 @@ let userPosition = null;
 let currentCity = "";
 let currentCountry = "";
 let cityLookupAttempted = false;
+
+// Автоматически прячем панель после 5 секунд бездействия.
+let inactivityTimer = null;
+
+function showControls() {
+    document.querySelector('.panel').classList.remove('hidden');
+    document.getElementById('speed').classList.remove('compact');
+
+    clearTimeout(inactivityTimer);
+    inactivityTimer = setTimeout(() => {
+        document.querySelector('.panel').classList.add('hidden');
+        document.getElementById('speed').classList.add('compact');
+    }, 5000);
+}
+
+document.addEventListener('pointerdown', showControls, true);
+document.addEventListener('keydown', showControls, true);
+document.addEventListener('wheel', showControls, { passive: true });
+document.addEventListener('touchmove', showControls, { passive: true });
+showControls();
 
 function updateLocation(lat, lon, speed, accuracy) {
 
