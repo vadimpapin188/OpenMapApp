@@ -403,6 +403,12 @@ button {
     display: flex; align-items: center; gap: 5px; border-radius: 13px;
 }
 #routeBox input { font-size: 13px; }
+#routeTools { position:absolute; z-index:1000; left:12px; bottom:max(72px, calc(env(safe-area-inset-bottom) + 66px)); display:flex; gap:6px; }
+#routeTools button { border-radius:10px; padding:9px 12px; font-size:12px; }
+#placesPanel { position:absolute; z-index:1100; left:12px; bottom:max(118px, calc(env(safe-area-inset-bottom) + 112px)); width:min(310px, calc(100% - 24px)); max-height:42vh; overflow:auto; padding:10px; border-radius:13px; background:rgba(255,255,255,.97); box-shadow:0 3px 14px #0003; color:#334155; font-size:13px; }
+.place-row { display:flex; align-items:center; gap:6px; margin-top:6px; }
+.place-row button { flex:1; text-align:left; background:#eef4fb; color:#123; padding:9px; border-radius:8px; }
+.place-row .remove-place { flex:0 0 auto; color:#b91c1c; }
 #routeBox button { flex: 0 0 auto; padding: 11px 10px; border-radius: 9px; }
 #locate {
     position: absolute; z-index: 1000; right: 14px;
@@ -431,7 +437,7 @@ button {
 }
 
 /* Через 4 секунды бездействия интерфейс освобождает карту. */
-#brand, #searchBox, #routeBox, #status, #offlineInfo, #routeInfo {
+#brand, #searchBox, #routeBox, #routeTools, #placesPanel, #status, #offlineInfo, #routeInfo {
     transition: transform .38s cubic-bezier(.2,.75,.25,1),
                 opacity .28s ease;
     will-change: transform, opacity;
@@ -439,6 +445,8 @@ button {
 body.controls-hidden #brand,
 body.controls-hidden #searchBox,
 body.controls-hidden #routeBox,
+body.controls-hidden #routeTools,
+body.controls-hidden #placesPanel,
 body.controls-hidden #status,
 body.controls-hidden #offlineInfo,
 body.controls-hidden #routeInfo {
@@ -486,6 +494,13 @@ body.controls-hidden #routeInfo {
     <input id="destination" placeholder="Куда построить маршрут?" aria-label="Куда построить маршрут">
     <button onclick="buildRoute()">Маршрут</button>
 </div>
+
+<div id="routeTools">
+    <button onclick="saveFavorite()">☆ Сохранить место</button>
+    <button onclick="togglePlaces()">★ Мои места</button>
+    <button onclick="clearRoute()">× Сброс</button>
+</div>
+<div id="placesPanel" style="display:none"></div>
 
 <button id="locate" onclick="centerOnUser()">◎</button>
 
@@ -904,6 +919,59 @@ async function geocode(query) {
     return await response.json();
 }
 
+const RECENT_KEY = 'openmapapp_recent_v1';
+const FAVORITES_KEY = 'openmapapp_favorites_v1';
+
+function readStored(key) {
+    try { return JSON.parse(localStorage.getItem(key) || '[]'); }
+    catch (_) { return []; }
+}
+
+function saveRecent(value) {
+    const items = [value, ...readStored(RECENT_KEY).filter(x => x !== value)].slice(0, 8);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(items));
+}
+
+function saveFavorite() {
+    const input = document.getElementById('destination');
+    const value = input.value.trim() || document.getElementById('search').value.trim();
+    if (!value) { alert('Сначала введи название места или адрес'); return; }
+    const items = readStored(FAVORITES_KEY);
+    if (items.some(x => x.toLowerCase() === value.toLowerCase())) { alert('Это место уже сохранено'); return; }
+    items.unshift(value);
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(items.slice(0, 20)));
+    renderPlaces();
+    document.getElementById('placesPanel').style.display = 'block';
+}
+
+function togglePlaces() {
+    const panel = document.getElementById('placesPanel');
+    panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    if (panel.style.display === 'block') renderPlaces();
+}
+
+function renderPlaces() {
+    const panel = document.getElementById('placesPanel');
+    const favorites = readStored(FAVORITES_KEY);
+    const recent = readStored(RECENT_KEY);
+    panel.innerHTML = '<b>★ Избранное</b>' + (favorites.length ? '' : '<p>Пока нет сохранённых мест</p>');
+    favorites.forEach((name, index) => {
+        const row = document.createElement('div'); row.className = 'place-row';
+        const open = document.createElement('button'); open.textContent = name; open.onclick = () => { document.getElementById('destination').value = name; panel.style.display = 'none'; buildRoute(); };
+        const remove = document.createElement('button'); remove.className = 'remove-place'; remove.textContent = '×'; remove.title = 'Удалить'; remove.onclick = () => { const list = readStored(FAVORITES_KEY); list.splice(index,1); localStorage.setItem(FAVORITES_KEY,JSON.stringify(list)); renderPlaces(); };
+        row.append(open, remove); panel.append(row);
+    });
+    const heading = document.createElement('p'); heading.innerHTML = '<b>Недавние поиски</b>'; panel.append(heading);
+    recent.forEach(name => { const row=document.createElement('div'); row.className='place-row'; const btn=document.createElement('button'); btn.textContent='↻ '+name; btn.onclick=()=>{document.getElementById('search').value=name; panel.style.display='none'; searchPlaces();}; row.append(btn); panel.append(row); });
+}
+
+function clearRoute() {
+    if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+    document.getElementById('routeInfo').style.display='none';
+    document.getElementById('destination').value='';
+    document.getElementById('status').innerText='Маршрут сброшен';
+}
+
 async function searchPlaces() {
 
     const query =
@@ -914,6 +982,7 @@ async function searchPlaces() {
     try {
 
         const results = await geocode(query);
+        saveRecent(query);
 
         if (!results.length) {
 
@@ -971,6 +1040,7 @@ async function buildRoute() {
             'Построение маршрута...';
 
         const results = await geocode(destination);
+        saveRecent(destination);
 
         if (!results.length) {
 
@@ -1048,7 +1118,7 @@ async function requestRoute(destLat, destLon) {
     document.getElementById('routeInfo').style.display = 'block';
     document.getElementById('routeInfo').innerText =
         'Расстояние: ' + distance
-        + ' км · Время: ' + duration + ' мин';
+        + ' км · В пути: ' + duration + ' мин';
 }
 
 // Обработка запросов от других приложений Android.
@@ -1090,6 +1160,7 @@ async function openExternalDestination(destination) {
 
 document.getElementById('status').innerText =
     'Карта загружена';
+renderPlaces();
 
 </script>
 
