@@ -351,142 +351,95 @@ href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 </script>
 
 <style>
-
-* {
-    box-sizing: border-box;
-}
-
+* { box-sizing: border-box; }
 html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    font-family: Arial, sans-serif;
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    font-family: Arial, sans-serif; overflow: hidden;
 }
+#map { width: 100%; height: 100%; }
 
-#map {
-    width: 100%;
-    height: 100%;
+/* Карта — главный экран. Каждый элемент управления живёт отдельно. */
+.float-card {
+    position: absolute; z-index: 1000;
+    background: rgba(255,255,255,.96);
+    border: 1px solid rgba(20,35,55,.10);
+    box-shadow: 0 3px 14px rgba(0,0,0,.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
 }
-
-.panel {
-    position: absolute;
-    z-index: 1000;
-    top: 10px;
-    left: 10px;
-    width: 280px;
-    max-width: calc(100% - 20px);
-    padding: 12px;
-    border-radius: 12px;
-    background: white;
-    box-shadow: 0 2px 10px #0003;
-    transition: transform 0.45s ease, opacity 0.45s ease;
-    will-change: transform;
+#brand {
+    position: absolute; z-index: 1001; top: max(12px, env(safe-area-inset-top));
+    left: 12px; padding: 7px 11px; border-radius: 10px;
+    color: #051937; font-size: 13px; font-weight: 800; letter-spacing: .2px;
 }
-
-.panel.hidden {
-    transform: translateX(calc(100% + 24px));
-    opacity: 0;
-    pointer-events: none;
+#searchBox {
+    position: absolute; z-index: 1000; top: max(48px, calc(env(safe-area-inset-top) + 42px));
+    left: 12px; right: 76px; max-width: 420px;
+    display: flex; align-items: center; gap: 5px;
+    padding: 5px; border-radius: 13px;
 }
-
-.logo {
-    font-size: 20px;
-    font-weight: bold;
-    margin-bottom: 10px;
-}
-
 input {
-    width: 100%;
-    padding: 10px;
-    margin-bottom: 7px;
-    border: 1px solid #ccc;
-    border-radius: 7px;
-    font-size: 14px;
+    min-width: 0; width: 100%; padding: 10px 9px;
+    border: 0; outline: none; background: transparent;
+    font-size: 14px; color: #172337;
 }
-
+#searchBox button {
+    flex: 0 0 auto; padding: 10px 13px; border-radius: 9px;
+}
 button {
-    padding: 10px;
-    border: none;
-    border-radius: 7px;
-    background: #1976d2;
-    color: white;
-    font-size: 14px;
-    cursor: pointer;
+    border: 0; background: #1976d2; color: white;
+    font-size: 13px; font-weight: 600; cursor: pointer;
 }
-
-.buttons {
-    display: flex;
-    gap: 6px;
-}
-
-.buttons button {
-    flex: 1;
-}
-
-#status {
-    font-size: 12px;
-    color: #555;
-    margin-top: 8px;
-}
-
 #speed {
-    position: absolute;
-    z-index: 1000;
-    right: 12px;
-    top: 12px;
-    padding: 10px 14px;
-    border-radius: 10px;
-    background: white;
-    box-shadow: 0 2px 10px #0003;
-    font-size: 22px;
-    font-weight: bold;
-    transition: top 0.45s ease, right 0.45s ease, transform 0.45s ease, font-size 0.45s ease, padding 0.45s ease;
+    position: absolute; z-index: 1000;
+    top: max(12px, env(safe-area-inset-top)); right: 12px;
+    min-width: 56px; padding: 9px 10px; border-radius: 12px;
+    text-align: center; font-size: 20px; font-weight: 800; color: #051937;
 }
-
-#speed.compact {
-    top: 12px !important;
-    right: 12px;
-    padding: 6px 9px;
-    font-size: 15px;
+#speed small { display: block; margin-top: 1px; font-size: 10px; font-weight: 500; color: #657184; }
+#routeBox {
+    position: absolute; z-index: 1000; left: 12px; bottom: max(18px, env(safe-area-inset-bottom));
+    width: min(340px, calc(100% - 88px)); padding: 6px;
+    display: flex; align-items: center; gap: 5px; border-radius: 13px;
 }
-
-#speed small {
-    font-size: 11px;
-    font-weight: normal;
-}
-
+#routeBox input { font-size: 13px; }
+#routeBox button { flex: 0 0 auto; padding: 11px 10px; border-radius: 9px; }
 #locate {
-    position: absolute;
-    z-index: 1000;
-    right: 15px;
-    bottom: 25px;
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    font-size: 22px;
+    position: absolute; z-index: 1000; right: 14px;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    width: 48px; height: 48px; border-radius: 50%;
+    font-size: 23px; box-shadow: 0 3px 12px #0003;
 }
-
+#status {
+    position: absolute; z-index: 1000; left: 12px;
+    bottom: max(78px, calc(env(safe-area-inset-bottom) + 70px));
+    max-width: min(68%, 300px); padding: 7px 10px;
+    border-radius: 9px; color: #475569; font-size: 11px;
+}
+#offlineInfo {
+    position: absolute; z-index: 1000; right: 12px;
+    bottom: max(78px, calc(env(safe-area-inset-bottom) + 70px));
+    max-width: 45%; padding: 7px 9px; border-radius: 9px;
+    color: #64748b; font-size: 10px; text-align: center;
+}
 #routeInfo {
-    font-size: 12px;
-    margin-top: 7px;
+    position: absolute; z-index: 1001; left: 12px;
+    bottom: max(130px, calc(env(safe-area-inset-bottom) + 122px));
+    max-width: min(78%, 340px); padding: 7px 10px;
+    border-radius: 9px; background: rgba(255,255,255,.96);
+    box-shadow: 0 2px 10px #0002; color: #334155; font-size: 11px;
 }
-
+.leaflet-control-attribution { font-size: 9px !important; }
 @media (orientation: landscape), (min-width: 700px) {
-
-    .panel {
-        top: 12px;
-        right: 12px;
-        left: auto;
-        width: 280px;
-    }
-
-    #speed {
-        top: 230px;
-        right: 12px;
-    }
+    #brand { top: 12px; left: 12px; }
+    #searchBox { top: 48px; left: 12px; right: auto; width: 350px; }
+    #speed { top: 12px; right: 12px; }
+    #routeBox { left: 12px; bottom: 18px; width: 350px; }
+    #status { left: 12px; bottom: 78px; }
+    #offlineInfo { left: 12px; right: auto; bottom: 110px; }
+    #routeInfo { left: 12px; bottom: 154px; }
+    #locate { right: 18px; bottom: 22px; }
 }
-
 </style>
 </head>
 
@@ -494,45 +447,27 @@ button {
 
 <div id="map"></div>
 
-<div class="panel">
+<div id="brand" class="float-card">OpenMapApp</div>
 
-    <div class="logo">OpenMapApp</div>
-
-    <input
-        id="search"
-        placeholder="Поиск места..."
-    >
-
-    <button onclick="searchPlaces()" style="width:100%">
-        Найти
-    </button>
-
-    <hr>
-
-    <input
-        id="destination"
-        placeholder="Куда построить маршрут?"
-    >
-
-    <button onclick="buildRoute()" style="width:100%">
-        Построить маршрут
-    </button>
-
-    <div id="status">
-        Загрузка карты...
-    </div>
-
-    <div id="offlineInfo" style="font-size:11px;color:#666;margin-top:5px">
-        Офлайн-кэш: загрузка...
-    </div>
-
-    <div id="routeInfo"></div>
-
+<div id="searchBox" class="float-card">
+    <input id="search" placeholder="Поиск места..." aria-label="Поиск места">
+    <button onclick="searchPlaces()">Найти</button>
 </div>
 
-<div id="speed">
+<div id="speed" class="float-card">
     0 <small>км/ч</small>
 </div>
+
+<div id="status" class="float-card">Загрузка карты...</div>
+<div id="offlineInfo" class="float-card">Офлайн-кэш: загрузка...</div>
+<div id="routeInfo" style="display:none"></div>
+
+<div id="routeBox" class="float-card">
+    <input id="destination" placeholder="Куда построить маршрут?" aria-label="Куда построить маршрут">
+    <button onclick="buildRoute()">Маршрут</button>
+</div>
+
+<button id="locate" onclick="centerOnUser()">◎</button>
 
 <button id="locate" onclick="centerOnUser()">◎</button>
 
@@ -656,25 +591,7 @@ let currentCity = "";
 let currentCountry = "";
 let cityLookupAttempted = false;
 
-// Автоматически прячем панель после 5 секунд бездействия.
-let inactivityTimer = null;
-
-function showControls() {
-    document.querySelector('.panel').classList.remove('hidden');
-    document.getElementById('speed').classList.remove('compact');
-
-    clearTimeout(inactivityTimer);
-    inactivityTimer = setTimeout(() => {
-        document.querySelector('.panel').classList.add('hidden');
-        document.getElementById('speed').classList.add('compact');
-    }, 5000);
-}
-
-document.addEventListener('pointerdown', showControls, true);
-document.addEventListener('keydown', showControls, true);
-document.addEventListener('wheel', showControls, { passive: true });
-document.addEventListener('touchmove', showControls, { passive: true });
-showControls();
+// Компактные элементы управления остаются независимыми и не перекрывают центр карты.
 
 // Направления движения по данным OSM (тег oneway).
 // Для двухсторонней дороги рисуются две тонкие параллельные серые линии,
@@ -1000,6 +917,7 @@ async function buildRoute() {
 
     if (!userPosition) {
 
+        document.getElementById('routeInfo').style.display = 'block';
         document.getElementById('routeInfo').innerText =
             'Ожидание GPS...';
 
@@ -1008,6 +926,7 @@ async function buildRoute() {
 
     try {
 
+        document.getElementById('routeInfo').style.display = 'block';
         document.getElementById('routeInfo').innerText =
             'Построение маршрута...';
 
@@ -1086,6 +1005,7 @@ async function requestRoute(destLat, destLon) {
     const duration =
         Math.round(route.duration / 60);
 
+    document.getElementById('routeInfo').style.display = 'block';
     document.getElementById('routeInfo').innerText =
         'Расстояние: ' + distance
         + ' км · Время: ' + duration + ' мин';
