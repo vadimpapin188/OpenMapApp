@@ -697,6 +697,58 @@ function offsetRoad(coords, meters) {
     });
 }
 
+function addDirectionMarks(coords) {
+    const marks = [];
+    const spacing = 30;
+    const arrowLength = 6;
+    const halfWidth = 3;
+    let distanceToNext = 12;
+
+    for (let i = 1; i < coords.length; i++) {
+        const a = map.latLngToLayerPoint([coords[i - 1][1], coords[i - 1][0]]);
+        const b = map.latLngToLayerPoint([coords[i][1], coords[i][0]]);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.sqrt(dx * dx + dy * dy);
+        if (length < 1) continue;
+
+        const ux = dx / length;
+        const uy = dy / length;
+        const px = -uy;
+        const py = ux;
+        let travelled = distanceToNext;
+
+        while (travelled < length) {
+            const x = a.x + ux * travelled;
+            const y = a.y + uy * travelled;
+            const tip = map.layerPointToLatLng([x, y]);
+            const left = map.layerPointToLatLng([
+                x - ux * arrowLength + px * halfWidth,
+                y - uy * arrowLength + py * halfWidth
+            ]);
+            const right = map.layerPointToLatLng([
+                x - ux * arrowLength - px * halfWidth,
+                y - uy * arrowLength - py * halfWidth
+            ]);
+            marks.push([left, tip, right]);
+            travelled += spacing;
+        }
+
+        distanceToNext = travelled - length;
+    }
+
+    if (marks.length) {
+        roadDirectionLayer.addLayer(L.polyline(marks, {
+            color: '#73777d',
+            weight: 1,
+            opacity: 0.78,
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
+        }));
+    }
+}
+
 function drawRoadDirections(elements) {
     roadDirectionLayer.clearLayers();
     let drawn = 0;
@@ -704,27 +756,16 @@ function drawRoadDirections(elements) {
     elements.forEach(way => {
         if (!way.geometry || way.geometry.length < 2 || drawn > 900) return;
 
-        let coords = way.geometry.map(p => [p.lon, p.lat]);
+        const coords = way.geometry.map(p => [p.lon, p.lat]);
         const oneway = String((way.tags || {}).oneway || '').toLowerCase();
 
-        const style = {
-            color: '#73777d',
-            weight: 1.25,
-            opacity: 0.78,
-            dashArray: '2 13',
-            lineCap: 'round',
-            interactive: false
-        };
-
         if (oneway === 'yes' || oneway === '1' || oneway === 'true') {
-            roadDirectionLayer.addLayer(L.polyline(coords, style));
+            addDirectionMarks(coords);
         } else if (oneway === '-1') {
-            roadDirectionLayer.addLayer(L.polyline(coords.slice().reverse(), style));
+            addDirectionMarks(coords.slice().reverse());
         } else {
-            roadDirectionLayer.addLayer(L.polyline(offsetRoad(coords, 2.2), style));
-            roadDirectionLayer.addLayer(
-                L.polyline(offsetRoad(coords.slice().reverse(), 2.2), style)
-            );
+            addDirectionMarks(offsetRoad(coords, 2.2));
+            addDirectionMarks(offsetRoad(coords.slice().reverse(), 2.2));
         }
         drawn++;
     });
