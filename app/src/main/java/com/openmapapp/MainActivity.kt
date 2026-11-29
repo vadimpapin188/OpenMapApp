@@ -457,6 +457,31 @@ body.controls-hidden #routeInfo {
 #speed, #locate {
     transition: transform .25s ease, opacity .25s ease;
 }
+
+/* Новые режимы: автомобильный интерфейс и ночная карта */
+body.night { background:#101827; color:#e5edf7; }
+body.night .float-card, body.night #placesPanel { background:rgba(19,31,49,.96); color:#e5edf7; border-color:#34445b; }
+body.night input { color:#f8fafc; }
+body.night input::placeholder { color:#aab7c8; }
+body.night #brand, body.night #speed { color:#e5edf7; }
+body.car-mode #searchBox, body.car-mode #routeBox { min-height:64px; }
+body.car-mode input { font-size:19px; padding:14px 10px; }
+body.car-mode button { font-size:16px; padding:15px 14px; }
+body.car-mode #locate { width:64px; height:64px; font-size:30px; }
+body.car-mode #routeTools button { font-size:14px; padding:13px 14px; }
+#extraTools { position:absolute; z-index:1000; top:max(94px,calc(env(safe-area-inset-top) + 88px)); right:12px; display:flex; flex-direction:column; gap:6px; }
+#extraTools button { border-radius:10px; padding:9px 11px; box-shadow:0 2px 8px #0002; }
+#compass { position:absolute; z-index:1000; top:max(150px,calc(env(safe-area-inset-top) + 144px)); right:14px; width:42px; height:42px; border-radius:50%; display:grid; place-items:center; font-size:25px; }
+#poiPanel { position:absolute; z-index:1100; top:max(205px,calc(env(safe-area-inset-top) + 198px)); right:12px; width:min(260px,75vw); max-height:35vh; overflow:auto; padding:10px; border-radius:12px; background:#fff; color:#263449; box-shadow:0 3px 14px #0003; font-size:12px; }
+body.night #poiPanel { background:#19283d; color:#e5edf7; }
+#quickPlaces { position:absolute; z-index:1000; left:12px; top:max(94px,calc(env(safe-area-inset-top) + 88px)); display:flex; gap:6px; }
+#quickPlaces button { border-radius:9px; padding:9px 10px; }
+#alternatives { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+#alternatives button { border-radius:8px; padding:7px 9px; font-size:11px; }
+#brand, #searchBox, #routeBox, #routeTools, #placesPanel, #status, #offlineInfo, #routeInfo, #extraTools, #compass, #poiPanel, #quickPlaces { transition:transform .38s cubic-bezier(.2,.75,.25,1),opacity .28s ease; }
+body.controls-hidden #extraTools, body.controls-hidden #compass, body.controls-hidden #poiPanel, body.controls-hidden #quickPlaces { transform:translateX(calc(100vw + 40px)); opacity:0; pointer-events:none; }
+@media (orientation:landscape), (min-width:700px) { #extraTools { top:12px; right:90px; flex-direction:row; } #compass { top:62px; right:18px; } #quickPlaces { top:12px; left:190px; } #poiPanel { top:110px; right:12px; } }
+
 .leaflet-control-attribution { font-size: 9px !important; }
 @media (orientation: landscape), (min-width: 700px) {
     #brand { top: 12px; left: 12px; }
@@ -502,6 +527,19 @@ body.controls-hidden #routeInfo {
 </div>
 <div id="placesPanel" style="display:none"></div>
 
+
+<div id="quickPlaces">
+  <button onclick="quickPlace('home')">⌂ Дом</button>
+  <button onclick="quickPlace('work')">▣ Работа</button>
+</div>
+<div id="extraTools">
+  <button onclick="toggleCarMode()">🚗 Авто</button>
+  <button onclick="toggleNight()">🌙 Тема</button>
+  <button onclick="findNearby()">⛽ Рядом</button>
+</div>
+<div id="compass" class="float-card" title="Компас">↑</div>
+<div id="poiPanel" style="display:none"></div>
+
 <button id="locate" onclick="centerOnUser()">◎</button>
 
 <script>
@@ -538,7 +576,22 @@ function getCachedTile(key) {
 function saveCachedTile(key, blob) {
     return tileDbPromise.then(db => new Promise(resolve => {
         const tx = db.transaction('tiles', 'readwrite');
-        tx.objectStore('tiles').put({ key, blob, savedAt: Date.now() });
+        const store = tx.objectStore('tiles');
+        store.put({ key, blob, savedAt: Date.now() });
+        // Ограничиваем размер кэша, удаляя самые старые тайлы.
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+            if (countReq.result > 1800) {
+                const cursorReq = store.openCursor();
+                let removed = 0;
+                cursorReq.onsuccess = event => {
+                    const cursor = event.target.result;
+                    if (cursor && removed < countReq.result - 1800) {
+                        cursor.delete(); removed++; cursor.continue();
+                    }
+                };
+            }
+        };
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
     })).catch(() => false);
@@ -550,7 +603,7 @@ function updateOfflineStatus() {
         const req = tx.objectStore('tiles').count();
         req.onsuccess = () => {
             document.getElementById('offlineInfo').innerText =
-                'Офлайн-кэш: ' + req.result + ' тайлов';
+                (navigator.onLine ? 'Кэш: ' : 'Офлайн: ') + req.result + ' тайлов';
         };
     }).catch(() => {
         document.getElementById('offlineInfo').innerText =
@@ -618,6 +671,10 @@ new cachedTileLayer({
 let userMarker = null;
 let accuracyCircle = null;
 let routeLayer = null;
+let poiLayer = L.layerGroup().addTo(map);
+let availableRoutes = [];
+let selectedRouteIndex = 0;
+let deviceHeading = 0;
 
 let userPosition = null;
 let currentCity = "";
@@ -965,6 +1022,67 @@ function renderPlaces() {
     recent.forEach(name => { const row=document.createElement('div'); row.className='place-row'; const btn=document.createElement('button'); btn.textContent='↻ '+name; btn.onclick=()=>{document.getElementById('search').value=name; panel.style.display='none'; searchPlaces();}; row.append(btn); panel.append(row); });
 }
 
+function quickPlace(kind) {
+    const key = 'openmapapp_' + kind + '_v1';
+    const current = localStorage.getItem(key);
+    if (current) {
+        document.getElementById('destination').value = current;
+        buildRoute();
+        return;
+    }
+    const value = prompt(kind === 'home' ? 'Введи адрес дома:' : 'Введи адрес работы:');
+    if (value && value.trim()) {
+        localStorage.setItem(key, value.trim());
+        document.getElementById('destination').value = value.trim();
+        buildRoute();
+    }
+}
+
+function toggleCarMode() {
+    document.body.classList.toggle('car-mode');
+    localStorage.setItem('openmapapp_car_mode', document.body.classList.contains('car-mode') ? '1' : '0');
+    revealControls();
+}
+function toggleNight() {
+    document.body.classList.toggle('night');
+    localStorage.setItem('openmapapp_night', document.body.classList.contains('night') ? '1' : '0');
+    revealControls();
+}
+function showCompass(degrees) {
+    deviceHeading = degrees;
+    const el = document.getElementById('compass');
+    el.style.transform = 'rotate(' + (-degrees) + 'deg)';
+}
+window.addEventListener('deviceorientation', event => {
+    if (event.webkitCompassHeading != null) showCompass(event.webkitCompassHeading);
+    else if (event.alpha != null) showCompass(360 - event.alpha);
+});
+async function findNearby() {
+    if (!userPosition) { document.getElementById('status').innerText = 'Ожидание GPS для поиска рядом'; return; }
+    const [lat, lon] = userPosition;
+    const south = lat - 0.025, north = lat + 0.025, west = lon - 0.035, east = lon + 0.035;
+    const query = '[out:json][timeout:15];(node["amenity"~"fuel|parking|car_repair"](' + south + ',' + west + ',' + north + ',' + east + ');way["amenity"~"fuel|parking|car_repair"](' + south + ',' + west + ',' + north + ',' + east + '););out center 60;';
+    const panel = document.getElementById('poiPanel');
+    panel.style.display = 'block'; panel.textContent = 'Ищем АЗС, парковки и автосервисы…';
+    try {
+        const response = await fetch('https://overpass-api.de/api/interpreter', {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(query)});
+        if (!response.ok) throw new Error('Overpass');
+        const data = await response.json(); poiLayer.clearLayers();
+        const labels = [];
+        (data.elements || []).forEach(item => {
+            const p = item.lat != null ? [item.lat,item.lon] : item.center ? [item.center.lat,item.center.lon] : null;
+            if (!p) return;
+            const type = (item.tags || {}).amenity;
+            const label = type === 'fuel' ? '⛽ АЗС' : type === 'parking' ? '🅿 Парковка' : '🔧 Автосервис';
+            const name = (item.tags || {}).name || label;
+            L.marker(p).addTo(poiLayer).bindPopup(name + ' · ' + label);
+            labels.push(name + ' — ' + label);
+        });
+        panel.textContent = labels.length ? labels.slice(0,25).join(' · ') : 'Рядом ничего не найдено в данных OpenStreetMap';
+    } catch (_) { panel.textContent = 'Не удалось загрузить места. Проверь подключение к интернету.'; }
+    revealControls();
+}
+
 function clearRoute() {
     if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
     document.getElementById('routeInfo').style.display='none';
@@ -1073,7 +1191,7 @@ async function requestRoute(destLat, destLon) {
         'https://router.project-osrm.org/route/v1/driving/'
         + start[1] + ',' + start[0] + ';'
         + destLon + ',' + destLat
-        + '?overview=full&geometries=geojson';
+        + '?overview=full&geometries=geojson&alternatives=true&steps=false';
 
     const response = await fetch(url);
 
@@ -1093,32 +1211,47 @@ async function requestRoute(destLat, destLon) {
 
     const route = data.routes[0];
 
-    if (routeLayer) {
-        map.removeLayer(routeLayer);
+    availableRoutes = data.routes;
+    selectedRouteIndex = 0;
+    drawSelectedRoute();
+    const alt = document.getElementById('alternatives');
+    if (alt) alt.remove();
+    const info = document.getElementById('routeInfo');
+    const chooser = document.createElement('div'); chooser.id = 'alternatives';
+    if (availableRoutes.length > 1) {
+        availableRoutes.forEach((option, index) => {
+            const button = document.createElement('button');
+            button.textContent = 'Вариант ' + (index + 1) + ' · ' + (option.distance/1000).toFixed(1) + ' км';
+            button.onclick = () => { selectedRouteIndex = index; drawSelectedRoute(); updateRouteSummary(); };
+            chooser.append(button);
+        });
+        info.append(chooser);
     }
-
-    routeLayer = L.geoJSON(
-        route.geometry,
-        {
-            style: {
-                color: '#1976d2',
-                weight: 6
-            }
-        }
-    ).addTo(map);
-
     map.fitBounds(routeLayer.getBounds());
 
-    const distance =
-        (route.distance / 1000).toFixed(1);
+    updateRouteSummary();
+}
 
-    const duration =
-        Math.round(route.duration / 60);
-
-    document.getElementById('routeInfo').style.display = 'block';
-    document.getElementById('routeInfo').innerText =
-        'Расстояние: ' + distance
-        + ' км · В пути: ' + duration + ' мин';
+function drawSelectedRoute() {
+    const route = availableRoutes[selectedRouteIndex];
+    if (!route) return;
+    if (routeLayer) map.removeLayer(routeLayer);
+    routeLayer = L.geoJSON(route.geometry, {style:{color:'#1976d2',weight:6}}).addTo(map);
+}
+function updateRouteSummary() {
+    const route = availableRoutes[selectedRouteIndex];
+    if (!route) return;
+    const distance = (route.distance/1000).toFixed(1);
+    const duration = Math.round(route.duration/60);
+    const info = document.getElementById('routeInfo');
+    const chooser = document.getElementById('alternatives');
+    info.style.display = 'block';
+    info.firstChild && info.firstChild.nodeType === 3 ? info.firstChild.textContent = '' : null;
+    const summary = 'Маршрут ' + (selectedRouteIndex+1) + ': ' + distance + ' км · В пути: ' + duration + ' мин';
+    let textNode = info.querySelector('.route-summary');
+    if (!textNode) { textNode = document.createElement('div'); textNode.className='route-summary'; info.prepend(textNode); }
+    textNode.textContent = summary;
+    if (chooser && chooser.parentNode === info) info.append(chooser);
 }
 
 // Обработка запросов от других приложений Android.
@@ -1158,8 +1291,9 @@ async function openExternalDestination(destination) {
     }
 }
 
-document.getElementById('status').innerText =
-    'Карта загружена';
+document.getElementById('status').innerText = 'Карта загружена';
+if (localStorage.getItem('openmapapp_night') === '1') document.body.classList.add('night');
+if (localStorage.getItem('openmapapp_car_mode') === '1') document.body.classList.add('car-mode');
 renderPlaces();
 
 </script>
