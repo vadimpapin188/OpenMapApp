@@ -429,6 +429,26 @@ button {
     border-radius: 9px; background: rgba(255,255,255,.96);
     box-shadow: 0 2px 10px #0002; color: #334155; font-size: 11px;
 }
+
+/* Через 4 секунды бездействия интерфейс освобождает карту. */
+#brand, #searchBox, #routeBox, #status, #offlineInfo, #routeInfo {
+    transition: transform .38s cubic-bezier(.2,.75,.25,1),
+                opacity .28s ease;
+    will-change: transform, opacity;
+}
+body.controls-hidden #brand,
+body.controls-hidden #searchBox,
+body.controls-hidden #routeBox,
+body.controls-hidden #status,
+body.controls-hidden #offlineInfo,
+body.controls-hidden #routeInfo {
+    transform: translateX(calc(-100vw - 40px));
+    opacity: 0;
+    pointer-events: none;
+}
+#speed, #locate {
+    transition: transform .25s ease, opacity .25s ease;
+}
 .leaflet-control-attribution { font-size: 9px !important; }
 @media (orientation: landscape), (min-width: 700px) {
     #brand { top: 12px; left: 12px; }
@@ -738,6 +758,28 @@ window.addEventListener('offline', () => {
 
 updateOfflineStatus();
 setTimeout(loadRoadDirections, 900);
+
+// Скрываем все плавающие элементы, кроме спидометра и кнопки
+// возврата к текущему местоположению. Любое касание возвращает интерфейс.
+let controlsIdleTimer = null;
+
+function revealControls() {
+    document.body.classList.remove('controls-hidden');
+    clearTimeout(controlsIdleTimer);
+    controlsIdleTimer = setTimeout(() => {
+        document.body.classList.add('controls-hidden');
+    }, 4000);
+}
+
+['pointerdown', 'pointermove', 'touchstart', 'click', 'keydown', 'wheel']
+    .forEach(eventName => {
+        document.addEventListener(eventName, revealControls, {
+            passive: true,
+            capture: true
+        });
+    });
+
+revealControls();
 
 function updateLocation(lat, lon, speed, accuracy) {
 
