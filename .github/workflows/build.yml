@@ -3,7 +3,7 @@ name: OpenMapApp Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
   workflow_dispatch:
 
 jobs:
