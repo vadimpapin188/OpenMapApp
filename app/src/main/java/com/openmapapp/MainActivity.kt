@@ -344,11 +344,9 @@ content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 
 <title>OpenMapApp</title>
 
-<link rel="stylesheet"
-href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"/>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
-</script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 
 <style>
 * { box-sizing: border-box; }
@@ -482,7 +480,7 @@ body.night #poiPanel { background:#19283d; color:#e5edf7; }
 body.controls-hidden #extraTools, body.controls-hidden #compass, body.controls-hidden #poiPanel, body.controls-hidden #quickPlaces { transform:translateX(calc(100vw + 40px)); opacity:0; pointer-events:none; }
 @media (orientation:landscape), (min-width:700px) { #extraTools { top:12px; right:90px; flex-direction:row; } #compass { top:62px; right:18px; } #quickPlaces { top:12px; left:190px; } #poiPanel { top:110px; right:12px; } }
 
-.leaflet-control-attribution { font-size: 9px !important; }
+.maplibregl-ctrl-attrib { font-size: 9px !important; }
 @media (orientation: landscape), (min-width: 700px) {
     #brand { top: 12px; left: 12px; }
     #searchBox { top: 48px; left: 12px; right: auto; width: 350px; }
@@ -544,129 +542,168 @@ body.controls-hidden #extraTools, body.controls-hidden #compass, body.controls-h
 
 <script>
 
-const map = L.map('map').setView(
-    [52.2871, 76.9674],
-    13
-);
 
-// Кэшируем только те тайлы, которые пользователь реально просматривал.
- // Это позволяет открыть уже загруженные участки без сети, не выполняя массовую
- // предварительную загрузку стандартного сервера OpenStreetMap.
-const tileDbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open('OpenMapAppTiles', 1);
-    request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains('tiles')) {
-            db.createObjectStore('tiles', { keyPath: 'key' });
+// MapLibre GL JS: векторная карта с перспективой и 3D-зданиями.
+const mapLibre = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [76.9674, 52.2871],
+    zoom: 13,
+    pitch: 48,
+    bearing: 0,
+    maxPitch: 75,
+    attributionControl: true,
+    antialias: true
+});
+mapLibre.addControl(new maplibregl.NavigationControl({showCompass:true, showZoom:false}), 'top-right');
+
+let followingUser = true;
+let mapLoaded = false;
+mapLibre.on('load', () => {
+    mapLoaded = true;
+    add3DBuildings();
+});
+mapLibre.on('dragstart', () => { followingUser = false; });
+
+function add3DBuildings() {
+    if (!mapLibre.getSource('openmaptiles') || mapLibre.getLayer('openmapapp-3d-buildings')) return;
+    const layers = mapLibre.getStyle().layers || [];
+    const firstSymbol = layers.find(layer => layer.type === 'symbol');
+    mapLibre.addLayer({
+        id: 'openmapapp-3d-buildings',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        type: 'fill-extrusion',
+        minzoom: 14,
+        filter: ['all', ['!=', ['get', 'hide_3d'], true]],
+        paint: {
+            'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 0, '#d8dce2', 30, '#b8c3d2', 100, '#8fa4bd'],
+            'fill-extrusion-height': ['max', 3, ['coalesce', ['get', 'render_height'], ['get', 'height'], 8]],
+            'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+            'fill-extrusion-opacity': 0.88
+        }
+    }, firstSymbol ? firstSymbol.id : undefined);
+}
+
+const map = {
+    on: (event, callback) => { mapLibre.on(event, callback); return map; },
+    setView: (latlon, zoom) => { mapLibre.easeTo({center:[latlon[1],latlon[0]], zoom, pitch: document.body.classList.contains('car-mode') ? 58 : 42, duration:450}); return map; },
+    getZoom: () => mapLibre.getZoom(),
+    getBounds: () => {
+        const b=mapLibre.getBounds();
+        return {getSouth:()=>b.getSouth(),getWest:()=>b.getWest(),getNorth:()=>b.getNorth(),getEast:()=>b.getEast()};
+    },
+    fitBounds: (bounds) => { mapLibre.fitBounds(bounds,{padding:55,duration:500,maxZoom:16}); return map; },
+    latLngToLayerPoint: (p) => { const q=mapLibre.project([p[1],p[0]]); return {x:q.x,y:q.y}; },
+    layerPointToLatLng: (p) => { const q=mapLibre.unproject([p[0],p[1]]); return [q.lat,q.lng]; },
+    removeLayer: (layer) => { if(layer && layer.remove) layer.remove(); }
+};
+
+function makeFeatureLayer(id, type, data, paint, layout) {
+    let attached=false;
+    const sourceId=id+'-source';
+    const layerId=id+'-layer';
+    const layer={
+        addTo: () => {
+            const add=()=>{
+                if(mapLibre.getLayer(layerId)) mapLibre.removeLayer(layerId);
+                if(mapLibre.getSource(sourceId)) mapLibre.removeSource(sourceId);
+                mapLibre.addSource(sourceId,{type:'geojson',data});
+                mapLibre.addLayer({id:layerId,type,source:sourceId,paint:paint||{},layout:layout||{}});
+                attached=true;
+            };
+            if(mapLoaded) add(); else mapLibre.once('load',add);
+            return layer;
+        },
+        setData: (next) => { data=next; const src=mapLibre.getSource(sourceId); if(src) src.setData(next); },
+        remove: () => {
+            if(mapLibre.getLayer(layerId)) mapLibre.removeLayer(layerId);
+            if(mapLibre.getSource(sourceId)) mapLibre.removeSource(sourceId);
+            attached=false;
         }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-});
-
-function getCachedTile(key) {
-    return tileDbPromise.then(db => new Promise(resolve => {
-        const tx = db.transaction('tiles', 'readonly');
-        const req = tx.objectStore('tiles').get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-    })).catch(() => null);
+    return layer;
 }
-
-function saveCachedTile(key, blob) {
-    return tileDbPromise.then(db => new Promise(resolve => {
-        const tx = db.transaction('tiles', 'readwrite');
-        const store = tx.objectStore('tiles');
-        store.put({ key, blob, savedAt: Date.now() });
-        // Ограничиваем размер кэша, удаляя самые старые тайлы.
-        const countReq = store.count();
-        countReq.onsuccess = () => {
-            if (countReq.result > 1800) {
-                const cursorReq = store.openCursor();
-                let removed = 0;
-                cursorReq.onsuccess = event => {
-                    const cursor = event.target.result;
-                    if (cursor && removed < countReq.result - 1800) {
-                        cursor.delete(); removed++; cursor.continue();
-                    }
-                };
-            }
-        };
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-    })).catch(() => false);
+function pointFeature(latlon) {
+    return {type:'Feature',properties:{},geometry:{type:'Point',coordinates:[latlon[1],latlon[0]]}};
 }
-
-function updateOfflineStatus() {
-    tileDbPromise.then(db => {
-        const tx = db.transaction('tiles', 'readonly');
-        const req = tx.objectStore('tiles').count();
-        req.onsuccess = () => {
-            document.getElementById('offlineInfo').innerText =
-                (navigator.onLine ? 'Кэш: ' : 'Офлайн: ') + req.result + ' тайлов';
-        };
-    }).catch(() => {
-        document.getElementById('offlineInfo').innerText =
-            'Офлайн-кэш недоступен';
-    });
+function circlePolygon(latlon,radius) {
+    const coords=[]; const lat=latlon[0]*Math.PI/180;
+    for(let i=0;i<=64;i++){const a=i*Math.PI/32;coords.push([latlon[1]+(radius*Math.cos(a))/(111320*Math.cos(lat)),latlon[0]+(radius*Math.sin(a))/111320]);}
+    return {type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[coords]}};
 }
-
-const cachedTileLayer = L.GridLayer.extend({
-    createTile: function(coords, done) {
-        const tile = document.createElement('img');
-        tile.alt = '';
-        tile.setAttribute('role', 'presentation');
-        const key = coords.z + '/' + coords.x + '/' + coords.y;
-        let objectUrl = null;
-        let finished = false;
-
-        const finish = (error) => {
-            if (finished) return;
-            finished = true;
-            done(error, tile);
-        };
-
-        getCachedTile(key).then(cached => {
-            if (cached && cached.blob) {
-                objectUrl = URL.createObjectURL(cached.blob);
-                tile.onload = () => finish(null);
-                tile.onerror = () => finish(new Error('Не удалось показать тайл'));
-                tile.src = objectUrl;
-                return;
-            }
-
-            const url = 'https://' + ['a','b','c'][
-                Math.abs(coords.x + coords.y) % 3
-            ] + '.tile.openstreetmap.org/' + key + '.png';
-
-            fetch(url).then(response => {
-                if (!response.ok) throw new Error('HTTP ' + response.status);
-                return response.blob();
-            }).then(blob => {
-                saveCachedTile(key, blob);
-                objectUrl = URL.createObjectURL(blob);
-                tile.onload = () => finish(null);
-                tile.onerror = () => finish(new Error('Ошибка тайла'));
-                tile.src = objectUrl;
-                updateOfflineStatus();
-            }).catch(() => {
-                tile.style.background = '#e5e7eb';
-                finish(null);
-            });
-        });
-
-        tile.addEventListener('load', () => {
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-        }, { once: true });
-
-        return tile;
+class MapMarker {
+    constructor(latlon, options={}) {
+        this.latlon=latlon; this.options=options;
+        const el=document.createElement('div');
+        el.style.width=(options.radius?options.radius*2:24)+'px';
+        el.style.height=(options.radius?options.radius*2:24)+'px';
+        el.style.borderRadius='50%';
+        el.style.background=options.fillColor||'#1976d2';
+        el.style.border=(options.weight||2)+'px solid '+(options.color||'#fff');
+        el.style.boxShadow='0 1px 5px #0006';
+        this.marker=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([latlon[1],latlon[0]]);
     }
-});
-
-new cachedTileLayer({
-    maxZoom: 19,
-    attribution: '© OpenStreetMap contributors'
-}).addTo(map);
+    addTo(){this.marker.addTo(mapLibre);return this;}
+    setLatLng(p){this.latlon=p;this.marker.setLngLat([p[1],p[0]]);return this;}
+    bindPopup(html){this.popup=new maplibregl.Popup({offset:18}).setHTML(String(html));return this;}
+    openPopup(){if(this.popup)this.marker.setPopup(this.popup).togglePopup();return this;}
+    remove(){this.marker.remove();}
+}
+class MapCircle {
+    constructor(latlon, options={}) {
+        this.id='circle-'+Math.random().toString(36).slice(2);
+        this.layer=makeFeatureLayer(this.id,'fill', {type:'FeatureCollection',features:[circlePolygon(latlon,options.radius||10)]},
+            {'fill-color':options.fillColor||options.color||'#1976d2','fill-opacity':options.fillOpacity==null?0.15:options.fillOpacity,'fill-outline-color':options.color||'#1976d2'});
+    }
+    addTo(){this.layer.addTo();return this;}
+    remove(){this.layer.remove();}
+}
+class MapGeoJson {
+    constructor(data,options={}) {
+        const geometry=data.type==='Feature'?data.geometry:data;
+        const collection={type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry}]};
+        this.id='geo-'+Math.random().toString(36).slice(2);
+        this.layer=makeFeatureLayer(this.id,'line',collection,{'line-color':options.style?.color||'#1976d2','line-width':options.style?.weight||5,'line-opacity':options.style?.opacity||0.95});
+    }
+    addTo(){this.layer.addTo();return this;}
+    getBounds(){
+        const src=mapLibre.getSource(this.id+'-source');
+        const geom=this.layerData;
+        const coords=[];
+        const walk=v=>{if(Array.isArray(v)&&typeof v[0]==='number'&&typeof v[1]==='number')coords.push(v);else if(Array.isArray(v))v.forEach(walk);};
+        if(geom)walk(geom.coordinates);
+        if(!coords.length)return mapLibre.getBounds();
+        const b=new maplibregl.LngLatBounds(coords[0],coords[0]);coords.forEach(c=>b.extend(c));return b;
+    }
+    remove(){this.layer.remove();}
+}
+class MapLine {
+    constructor(lines,options={}) {
+        this.id='line-'+Math.random().toString(36).slice(2);
+        const geometry={type:'MultiLineString',coordinates:lines.map(line=>line.map(p=>[p[1],p[0]]))};
+        this.layer=makeFeatureLayer(this.id,'line',{type:'Feature',properties:{},geometry},{'line-color':options.color||'#777','line-width':options.weight||1,'line-opacity':options.opacity||0.8});
+    }
+    addTo(){this.layer.addTo();return this;}
+    remove(){this.layer.remove();}
+}
+class MapGroup {
+    constructor(){this.items=[];}
+    addTo(){return this;}
+    addLayer(item){this.items.push(item);item.addTo(map);return this;}
+    clearLayers(){this.items.forEach(item=>item.remove());this.items=[];}
+}
+const L = {
+    circleMarker:(p,o)=>new MapMarker(p,o),
+    marker:(p)=>new MapMarker(p),
+    circle:(p,o)=>new MapCircle(p,o),
+    geoJSON:(data,o)=>{const g=new MapGeoJson(data,o);g.layerData=data.type==='Feature'?data.geometry:data;return g;},
+    polyline:(lines,o)=>new MapLine(lines,o),
+    layerGroup:()=>new MapGroup()
+};
+function updateOfflineStatus(){
+    document.getElementById('offlineInfo').innerText = navigator.onLine ? 'Векторная карта • онлайн' : 'Нет сети • карта может быть недоступна';
+}
 
 let userMarker = null;
 let accuracyCircle = null;
@@ -898,7 +935,7 @@ function updateLocation(lat, lon, speed, accuracy) {
     document.getElementById('status').innerText =
         'GPS: ' + Math.round(accuracy) + ' м';
 
-    if (!cityLookupAttempted) {
+    if (followingUser) {\n        mapLibre.easeTo({center:[lon,lat], zoom:Math.max(mapLibre.getZoom(),16), pitch:document.body.classList.contains('car-mode')?60:48, duration:650});\n    }\n\n    if (!cityLookupAttempted) {
         cityLookupAttempted = true;
         detectCity(lat, lon);
     }
@@ -912,7 +949,7 @@ function centerOnUser() {
         return;
     }
 
-    map.setView(userPosition, 16);
+    followingUser = true;\n    mapLibre.easeTo({center:[userPosition[1],userPosition[0]],zoom:16,pitch:document.body.classList.contains('car-mode')?60:48,duration:500});
 }
 
 async function detectCity(lat, lon) {
