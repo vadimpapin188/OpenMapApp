@@ -346,7 +346,7 @@ content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"/>
 
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js" onerror="this.onerror=null;this.src='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js'"></script>
 
 <style>
 * { box-sizing: border-box; }
@@ -562,6 +562,14 @@ let mapLoaded = false;
 mapLibre.on('load', () => {
     mapLoaded = true;
     add3DBuildings();
+    const status = document.getElementById('status');
+    if (status) status.innerText = 'Карта загружена';
+});
+mapLibre.on('error', (event) => {
+    const detail = event && event.error && event.error.message ? event.error.message : 'неизвестная ошибка';
+    console.error('MapLibre error:', detail, event);
+    const status = document.getElementById('status');
+    if (status && !mapLoaded) status.innerText = 'Ошибка загрузки карты: ' + detail;
 });
 mapLibre.on('dragstart', () => { followingUser = false; });
 
@@ -1328,7 +1336,7 @@ async function openExternalDestination(destination) {
     }
 }
 
-document.getElementById('status').innerText = 'Карта загружена';
+document.getElementById('status').innerText = 'Загрузка векторной карты…';
 if (localStorage.getItem('openmapapp_night') === '1') document.body.classList.add('night');
 if (localStorage.getItem('openmapapp_car_mode') === '1') document.body.classList.add('car-mode');
 renderPlaces();
